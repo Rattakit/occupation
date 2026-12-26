@@ -2062,6 +2062,7 @@
     }
 
     Input.keyMapper[77] = "warMusic"; // ปุ่ม M
+    Input.keyMapper[66] = "warBuy"; // ปุ่ม B
 
     // หน้าจอทั้งหมดของเกมนี้ มีปุ่มเพลงอยู่ข้างปุ่มย้อนกลับ
     class Scene_War extends Scene_MenuBase {
@@ -3263,10 +3264,10 @@
             ["3. เมื่อเดินไปใกล้ศัตรู ตัวที่เดินเข้าไปได้ยิงก่อน กดยกเลิกถ้าไม่อยากยิง"],
             ["4. ถ้าเป้าหมายรอดและอยู่ในระยะ จะยิงสวนกลับ"],
             ["5. พลังโจมตี = แต้มลูกเต๋า + แต้มได้เปรียบ - ที่กำบัง (อย่างน้อย 1)"],
-            ["6. กำจัดศัตรูได้เงินครึ่งหนึ่งของราคา ใช้เรียกกำลังเสริมได้"],
+            ["6. กำจัดศัตรูได้เงินครึ่งหนึ่งของราคา กดปุ่ม + ซื้อทหาร เพื่อซื้อเพิ่มระหว่างรบ"],
             [""],
             ["กดช่องที่หมากยืนอยู่เพื่ออยู่กับที่ กดศัตรูเพื่อดูระยะเดิน", 8],
-            ["กดยกเลิกเพื่อเปิดเมนู: เรียกกำลังเสริม จบตา ยอมแพ้", 8],
+            ["กดยกเลิกเพื่อเปิดเมนู: ซื้อทหาร จบตา ยอมแพ้", 8],
             ["สนามใหญ่กว่าจอ: ลากสนาม หมุนล้อเมาส์ หรือกดแผนที่ย่อเพื่อเลื่อน", 8],
             ["ออนไลน์: คนหนึ่งสร้างห้อง แล้วส่งลิงก์หรือรหัส 6 หลักให้เพื่อน", 8],
             [`ครบ ${ROUND_LIMIT} รอบแล้วยังไม่จบ ฝ่ายที่กำลังเหลือมากกว่าชนะ`, 8],
@@ -3760,7 +3761,12 @@
             this._cancelOrder = new Sprite_WarButton("✕ ยกเลิก", 120, 36, "#7a2f2a", "#ff9a8a", () => {});
             this._cancelOrder.x = this._windowLayer.x + this._bar.width - 132;
             this._cancelOrder.y = this._windowLayer.y + this._bar.height - 46;
-            for (const s of [this._map, this._backButton, this._startButton, this._cancelOrder]) this.addChildAt(s, at);
+            // ปุ่มซื้อทหารระหว่างรบ อยู่ที่เดียวกันและสลับกันแสดง
+            this._buyButton = new Sprite_WarButton("+ ซื้อทหาร", 120, 36, "#2f7d3a", "#9df0a6", () => {});
+            this._buyButton.position.copyFrom(this._cancelOrder.position);
+            for (const s of [this._map, this._backButton, this._startButton, this._cancelOrder, this._buyButton]) {
+                this.addChildAt(s, at);
+            }
         }
 
         updateSidePanel() {
@@ -3769,6 +3775,9 @@
             this._map.showView(Math.round(this._camera.x), Math.round(this._camera.y));
             this._backButton.visible = open && this._phase === "view";
             this._cancelOrder.visible = open && !this._sequence && ["move", "option"].includes(this._phase);
+            const buying = open && !this._sequence && this._phase === "select" && this.isMyTurn();
+            if (buying && !this._buyButton.visible) this._buyButton.opacity = this.canReinforce() ? 255 : 110;
+            this._buyButton.visible = buying;
             this._startButton.visible = open && this._phase === "view" && !this._reinforce;
         }
 
@@ -4068,7 +4077,26 @@
             this.refreshMarks();
         }
 
+        canReinforce() {
+            return SHOP.some(t => this._engine.canDeploy(t, this.me()));
+        }
+
+        openReinforce() {
+            this._viewed = null;
+            this._reinforce = true;
+            this.openShop("ยกเลิก");
+        }
+
         updateSelect() {
+            if (this._buyButton.tryClick() || (this._buyButton.visible && Input.isTriggered("warBuy"))) {
+                if (this.canReinforce()) {
+                    SoundManager.playOk();
+                    this.openReinforce();
+                } else {
+                    SoundManager.playBuzzer();
+                }
+                return;
+            }
             if (this.isCancelPressed()) {
                 SoundManager.playCancel();
                 if (this._viewed) this.clearSelection();
@@ -4704,16 +4732,14 @@
             const mine = this.isMyTurn();
             const items = [["เล่นต่อ", "back"]];
             if (!deploying && mine) {
-                const afford = SHOP.some(t => this._engine.canDeploy(t, this.me()));
-                items.push([`เรียกกำลังเสริม (เงิน ${this._engine.money[this.me()]})`, "buy", afford]);
+                items.push([`ซื้อทหาร (เงิน ${this._engine.money[this.me()]})`, "buy", this.canReinforce()]);
                 items.push(["จบตานี้", "pass"]);
             }
             if (many && !deploying && mine) items.push(["ยอมแพ้", "surrender"]);
             items.push([many || deploying ? "ออกจากการรบ" : "ยอมแพ้", "quit"]);
             this._menu.setup("เมนู", items, symbol => {
                 if (symbol === "buy") {
-                    this._reinforce = true;
-                    this.openShop("ยกเลิก");
+                    this.openReinforce();
                 } else if (symbol === "pass") {
                     this.submit({ pass: true });
                 } else if (symbol === "surrender") {
@@ -4970,7 +4996,7 @@
                     defuse: "กู้ระเบิด", spy: "ล้วงข้อมูลและขโมยเงิน" };
                 return option ? `กดเพื่อ${verbs[option.kind]}` : "เลือกช่องสีเพื่อใช้ความสามารถ หรือกดที่ตัวเองเพื่อจบตา";
             }
-            return `เลือกหมากของคุณ  สั่งได้อีก ${this._engine.ordersLeft} ตัว  (กดยกเลิกเพื่อเปิดเมนู)`;
+            return `เลือกหมากของคุณ  สั่งได้อีก ${this._engine.ordersLeft} ตัว  (ซื้อทหารนับ 1 ตัว)`;
         }
 
         refreshText() {
